@@ -615,12 +615,12 @@
     <!-- Brightness Control -->
     <keybind key="XF86MonBrightnessUp">
       <action name="Execute">
-        <command>ob-brightness --inc</command>
+        <command>~/.local/bin/ddc-brightness up 5</command>
       </action>
     </keybind>
     <keybind key="XF86MonBrightnessDown">
       <action name="Execute">
-        <command>ob-brightness --dec</command>
+        <command>~/.local/bin/ddc-brightness down 5</command>
       </action>
     </keybind>
     <!-- Volume -->

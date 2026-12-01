@@ -46,6 +46,7 @@ PACMAN_PKGS=(
     arduino-cli screen texlive texlive-langspanish biber
     steam kicad flatpak
     keyd python-xlib maim xdotool efibootmgr      # atajos macOS, capturas, reboot-windows
+    ddcutil                                       # brillo del monitor externo (DDC/CI)
 )
 run sudo pacman -S --needed --noconfirm "${PACMAN_PKGS[@]}"
 pacman -Qq kicad-library >/dev/null 2>&1 || run sudo pacman -S --needed --noconfirm --asdeps kicad-library
@@ -134,6 +135,10 @@ run sudo install -Dm644 "$DOTFILES_DIR/Configs/keyd/default.conf" /etc/keyd/defa
 run sudo usermod -aG keyd "$USER"
 run sudo systemctl enable --now keyd
 run sudo keyd reload
+
+step "Brillo de monitor externo (DDC/CI)"
+echo i2c-dev | run sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null
+run sudo modprobe i2c-dev
 
 step "Botón Xbox del mando abre Steam"
 run systemctl --user daemon-reload

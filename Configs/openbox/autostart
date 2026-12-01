@@ -19,6 +19,12 @@ fi
 ## Enable power management
 xfce4-power-manager &
 
+## Pantalla en negro tras 1 min de inactividad
+(sleep 5; xset s 60 60) &
+## ...excepto mientras se reproduce video/audio (YouTube, mpv, etc.)
+pkill -f '^bash .*/no-blank-while-playing\.sh'
+~/.local/bin/no-blank-while-playing.sh &
+
 ## Start Compositing Manager
 exec picom &
 
