@@ -17,6 +17,7 @@ FF_EFFECT = struct.Struct("=HhHHHHH2xHH28x")
 EVIOCSFF = (1 << 30) | (FF_EFFECT.size << 16) | (ord("E") << 8) | 0x80
 
 COOLDOWN = 10                           # s, evita lanzar Steam dos veces
+TAP_MAX = 0.6                           # s, más largo = mantener (p. ej. para apagar el mando)
 RUMBLE_MS, RUMBLE_STRONG, RUMBLE_WEAK = 150, 0x6000, 0x9000
 WINDOW_TIMEOUT = 120                    # s, máximo que espera la ventana
 PATH = "/usr/local/bin:/usr/bin:/bin:" + os.path.expanduser("~/.local/bin")
@@ -184,12 +185,21 @@ def main():
                 os.close(fd)
                 notify_pad(pad["name"], connected=False)
                 continue
+            pad = pads[fd]
             for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
-                _, _, typ, code, val = EVENT.unpack_from(data, i)
-                if typ == EV_KEY and code == BTN_MODE and val == 1:
+                sec, usec, typ, code, val = EVENT.unpack_from(data, i)
+                if typ != EV_KEY or code != BTN_MODE:
+                    continue
+                t = sec + usec / 1e6        # marca de tiempo del kernel
+                if val == 1:                # pulsado: solo apuntar cuándo
+                    pad["pressed_at"] = t
+                elif val == 0:              # soltado: actuar solo si fue un toque
+                    pressed_at = pad.pop("pressed_at", None)
+                    if pressed_at is None or t - pressed_at > TAP_MAX:
+                        continue            # mantenido (apagar el mando): ignorar
                     if time.monotonic() - last > COOLDOWN and not steam_running():
                         last = time.monotonic()
-                        rumble(fd, pads[fd])   # primero: respuesta instantánea
+                        rumble(fd, pad)     # primero: respuesta inmediata
                         launch_steam()
 
 
