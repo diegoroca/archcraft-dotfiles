@@ -37,7 +37,32 @@ def caps(ev, kind):
     return int("".join(w.zfill(16) for w in words), 16)
 
 
-def open_pads(pads):
+def pad_name(ev):
+    try:
+        with open(f"/sys/class/input/{ev}/device/name") as f:
+            return f.read().strip()
+    except OSError:
+        return "Mando"
+
+
+_last_notified = {}
+
+
+def notify_connected(name):
+    """Notificación al conectar un mando (una por mando aunque tenga varios dispositivos)."""
+    now = time.monotonic()
+    if now - _last_notified.get(name, -10) < 3:
+        return
+    _last_notified[name] = now
+    try:
+        subprocess.run(["/usr/bin/dunstify", "-a", "Mando", "-i", "input-gaming", "-u", "low",
+                        "-t", "3000", "Mando conectado", name],
+                       env=session_env(), capture_output=True)
+    except OSError as e:
+        log(f"sin notificación: {e}")
+
+
+def open_pads(pads, notify=True):
     known = {p["path"] for p in pads.values()}
     for path in glob.glob("/dev/input/event*"):
         ev = os.path.basename(path)
@@ -53,6 +78,8 @@ def open_pads(pads):
         rumble = bool(caps(ev, "ff") >> FF_RUMBLE & 1)
         pads[fd] = {"path": path, "rumble": rumble, "effect": None}
         log(f"escuchando {path}" + (" (vibración)" if rumble else ""))
+        if notify:
+            notify_connected(pad_name(ev))
 
 
 def rumble(fd, pad):
@@ -139,6 +166,7 @@ def launch_steam():
 # ---------------------------------------------------------------- bucle
 def main():
     pads, last = {}, 0.0
+    open_pads(pads, notify=False)       # los ya conectados al arrancar no avisan
     while True:
         open_pads(pads)
         ready, _, _ = select.select(list(pads), [], [], 2)  # rescan cada 2 s
