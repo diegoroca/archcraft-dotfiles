@@ -48,15 +48,19 @@ def pad_name(ev):
 _last_notified = {}
 
 
-def notify_connected(name):
-    """Notificación al conectar un mando (una por mando aunque tenga varios dispositivos)."""
+def notify_pad(name, connected):
+    """Aviso al conectar/desconectar un mando (uno por mando aunque tenga varios
+    dispositivos). Misma etiqueta por mando: el aviso nuevo sustituye al anterior."""
+    key = (name, connected)
     now = time.monotonic()
-    if now - _last_notified.get(name, -10) < 3:
+    if now - _last_notified.get(key, -10) < 3:
         return
-    _last_notified[name] = now
+    _last_notified[key] = now
+    title = "Mando conectado" if connected else "Mando desconectado"
     try:
         subprocess.run(["/usr/bin/dunstify", "-a", "Mando", "-i", "input-gaming", "-u", "low",
-                        "-t", "3000", "Mando conectado", name],
+                        "-t", "3000", "-h", f"string:x-dunst-stack-tag:mando-{name}",
+                        title, name],
                        env=session_env(), capture_output=True)
     except OSError as e:
         log(f"sin notificación: {e}")
@@ -76,10 +80,11 @@ def open_pads(pads, notify=True):
             except OSError:
                 continue
         rumble = bool(caps(ev, "ff") >> FF_RUMBLE & 1)
-        pads[fd] = {"path": path, "rumble": rumble, "effect": None}
-        log(f"escuchando {path}" + (" (vibración)" if rumble else ""))
+        name = pad_name(ev)
+        pads[fd] = {"path": path, "rumble": rumble, "effect": None, "name": name}
+        log(f"escuchando {path} ({name})" + (" (vibración)" if rumble else ""))
         if notify:
-            notify_connected(pad_name(ev))
+            notify_pad(name, connected=True)
 
 
 def rumble(fd, pad):
@@ -174,9 +179,10 @@ def main():
             try:
                 data = os.read(fd, EVENT.size * 64)
             except OSError:             # mando desconectado
-                log(f"perdido {pads[fd]['path']}")
+                pad = pads.pop(fd)
+                log(f"perdido {pad['path']} ({pad['name']})")
                 os.close(fd)
-                del pads[fd]
+                notify_pad(pad["name"], connected=False)
                 continue
             for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
                 _, _, typ, code, val = EVENT.unpack_from(data, i)
