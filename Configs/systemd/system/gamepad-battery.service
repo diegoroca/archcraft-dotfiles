@@ -1,21 +1,44 @@
 [Unit]
 Description=Estado y batería de mandos Xbox (GIP) para la barra
 Documentation=file:///usr/local/bin/gamepad-battery
+# usbmon se carga al arrancar desde /etc/modules-load.d/usbmon.conf
+After=systemd-modules-load.service
 
 [Service]
-ExecStartPre=/usr/bin/modprobe usbmon
 ExecStart=/usr/bin/python3 /usr/local/bin/gamepad-battery
 Restart=on-failure
 RestartSec=5
 RuntimeDirectory=gamepad-battery
 RuntimeDirectoryMode=0755
 
-# Solo lectura de USB: sin red, sin home, sistema en solo lectura
+# Ve todo el tráfico USB (usbmon), así que se encierra al máximo:
+# root sin ninguna capability, sin red, sin home, sistema en solo lectura,
+# sin poder cargar módulos ni tocar el kernel. Solo puede leer y escribir
+# su archivo de estado en /run/gamepad-battery.
+CapabilityBoundingSet=
+AmbientCapabilities=
 NoNewPrivileges=yes
 PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
 ProtectHome=yes
 ProtectSystem=strict
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0022
 
 [Install]
 WantedBy=multi-user.target
