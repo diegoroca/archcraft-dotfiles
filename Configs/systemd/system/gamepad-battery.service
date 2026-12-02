@@ -1,0 +1,21 @@
+[Unit]
+Description=Estado y batería de mandos Xbox (GIP) para la barra
+Documentation=file:///usr/local/bin/gamepad-battery
+
+[Service]
+ExecStartPre=/usr/bin/modprobe usbmon
+ExecStart=/usr/bin/python3 /usr/local/bin/gamepad-battery
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=gamepad-battery
+RuntimeDirectoryMode=0755
+
+# Solo lectura de USB: sin red, sin home, sistema en solo lectura
+NoNewPrivileges=yes
+PrivateNetwork=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

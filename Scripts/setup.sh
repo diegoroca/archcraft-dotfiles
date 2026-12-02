@@ -140,6 +140,12 @@ step "Brillo de monitor externo (DDC/CI)"
 echo i2c-dev | run sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null
 run sudo modprobe i2c-dev
 
+step "Icono de mando y batería en polybar"
+run sudo install -Dm755 "$DOTFILES_DIR/Scripts/system/gamepad-battery" /usr/local/bin/gamepad-battery
+run sudo install -Dm644 "$DOTFILES_DIR/Configs/systemd/system/gamepad-battery.service" /etc/systemd/system/gamepad-battery.service
+run sudo systemctl daemon-reload
+run sudo systemctl enable --now gamepad-battery.service
+
 step "Botón Xbox del mando abre Steam"
 run systemctl --user daemon-reload
 run systemctl --user enable --now guide-steam.service

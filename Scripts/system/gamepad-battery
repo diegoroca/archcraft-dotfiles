@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Publica el estado de los mandos GIP (Xbox One/Series y compatibles) para la barra.
+
+Corre como root (servicio gamepad-battery) porque lee el tráfico USB con usbmon.
+Es de solo lectura: no envía nada al mando ni interfiere con xpad.
+
+Escribe /run/gamepad-battery/status (legible por todos):
+    <nivel> <nombre>
+  nivel: 0 baja, 1 normal, 2 alta, 3 llena, ? aún desconocido
+  (el protocolo GIP solo da esos 4 niveles, no porcentaje)
+Si no hay ningún mando conectado, el archivo no existe.
+"""
+import glob, os, threading, time
+
+USBMON = "/sys/kernel/debug/usb/usbmon/0u"      # texto, todos los buses
+STATE_DIR = "/run/gamepad-battery"
+STATE = f"{STATE_DIR}/status"
+GIP_STATUS = 0x03
+
+levels = {}             # (bus, dev) -> nivel 0..3
+lock = threading.Lock()
+
+
+def read(p):
+    with open(p) as f:
+        return f.read().strip()
+
+
+def gip_devices():
+    """{(bus, dev): nombre} de los dispositivos USB con interfaz GIP (ff/47/d0)."""
+    found = {}
+    for iface in glob.glob("/sys/bus/usb/devices/*:*"):
+        try:
+            if (read(f"{iface}/bInterfaceClass"), read(f"{iface}/bInterfaceSubClass"),
+                    read(f"{iface}/bInterfaceProtocol")) != ("ff", "47", "d0"):
+                continue
+            dev = iface.rsplit(":", 1)[0]
+            key = (int(read(f"{dev}/busnum")), int(read(f"{dev}/devnum")))
+            try:
+                name = read(f"{dev}/product")
+            except OSError:
+                name = "Mando"
+            found[key] = name
+        except (OSError, ValueError):
+            pass
+    return found
+
+
+def watch_usbmon():
+    """Lee el tráfico USB y guarda el nivel de batería de los paquetes de estado GIP."""
+    while True:
+        try:
+            with open(USBMON) as mon:
+                for line in mon:
+                    f = line.split()
+                    # <urb> <ts> C Ii:<bus>:<dev>:<ep> <estado> <len> = <datos hex>
+                    if len(f) < 8 or f[2] != "C" or not f[3].startswith("Ii:") or f[6] != "=":
+                        continue
+                    if not f[7].startswith("03"):         # descarta todo lo que no sea estado
+                        continue
+                    _, bus, dev, _ = f[3].split(":")
+                    data = bytes.fromhex("".join(f[7:]))
+                    if len(data) >= 5 and data[0] == GIP_STATUS and data[4] & 0x80:
+                        with lock:
+                            levels[(int(bus), int(dev))] = data[4] & 0x03
+        except (OSError, ValueError) as e:
+            print(f"usbmon: {e}; reintentando", flush=True)
+            time.sleep(3)
+
+
+def write_state(text):
+    if text is None:
+        try:
+            os.remove(STATE)
+        except FileNotFoundError:
+            pass
+        return
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(text + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, STATE)
+
+
+def main():
+    os.makedirs(STATE_DIR, mode=0o755, exist_ok=True)
+    threading.Thread(target=watch_usbmon, daemon=True).start()
+    last = ""
+    while True:
+        devs = gip_devices()
+        with lock:
+            for k in list(levels):              # olvidar mandos desconectados
+                if k not in devs:
+                    del levels[k]
+            if devs:
+                key = sorted(devs)[0]
+                lvl = levels.get(key)
+                text = f"{'?' if lvl is None else lvl} {devs[key]}"
+            else:
+                text = None
+        if text != last:
+            write_state(text)
+            print(f"estado: {text or 'sin mando'}", flush=True)
+            last = text
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
