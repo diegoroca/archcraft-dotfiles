@@ -48,7 +48,8 @@ ksuperkey -e 'Super_L=Alt_L|F1' &
 ksuperkey -e 'Super_R=Alt_L|F1' &
 
 ## keyd: atajos macOS por aplicación (Cmd+C/V en terminales, etc.)
-## Config: ~/.config/keyd/app.conf  |  Log: ~/.cache/keyd-app-focus.log
+## Reglas: /etc/keyd-app-broker/app.conf (las aplica el servicio keyd-app-broker)
+## Log: ~/.cache/keyd-app-focus.log
 ## (keyd-application-mapper no sirve aquí: confunde polybar con la ventana activa)
 if command -v keyd >/dev/null; then
 	pkill -f '^python3 .*/keyd-app-focus.py'

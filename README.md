@@ -18,7 +18,7 @@ The script does everything in one go and can be re-run safely (finished steps ar
 - Installs themes, icons, wallpaper and the SDDM login theme
 - Symlinks every config in `Configs/` into `~/.config` (anything replaced is saved in `~/.dotfiles_backup/<date>/`)
 - Applies the Neovim (NvChad) customizations
-- **macOS-style keyboard** with [keyd](https://github.com/rvaiya/keyd): left Alt = Cmd, Super = Option, Ctrl = Spaces. System config in `Configs/keyd/default.conf` (copied to `/etc/keyd/`), per-app rules in `Configs/keyd/app.conf` applied by `Scripts/bin/keyd-app-focus.py`
+- **macOS-style keyboard** with [keyd](https://github.com/rvaiya/keyd): left Alt = Cmd, Super = Option, Ctrl = Spaces. System config in `Configs/keyd/default.conf` (copied to `/etc/keyd/`), per-app rules in `Configs/keyd/app.conf` (installed to `/etc/keyd-app-broker/`) applied by the unprivileged `keyd-app-broker` service, which `Scripts/bin/keyd-app-focus.py` tells which window is active. The user is deliberately not in the `keyd` group, since `keyd bind` can run `command()` as root
 - **Xbox button opens Steam** (`guide-steam` user service, with controller rumble and a notification)
 - `reboot-windows`: reboots straight into Windows once (EFI `BootNext`)
 

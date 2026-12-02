@@ -132,9 +132,17 @@ run nvim --headless "+Lazy! sync" +qa
 # ---------------------------------------------------------------- Servicios
 step "keyd (teclado estilo macOS)"
 run sudo install -Dm644 "$DOTFILES_DIR/Configs/keyd/default.conf" /etc/keyd/default.conf
-run sudo usermod -aG keyd "$USER"
 run sudo systemctl enable --now keyd
 run sudo keyd reload
+# Atajos por aplicación: el usuario NO va en el grupo keyd (equivale a root, porque
+# un bind puede ejecutar command() como root). Los aplica keyd-app-broker, que solo
+# acepta reglas fijas de /etc/keyd-app-broker/app.conf.
+id -nG "$USER" | grep -qw keyd && run sudo gpasswd -d "$USER" keyd
+run sudo install -Dm644 "$DOTFILES_DIR/Configs/keyd/app.conf" /etc/keyd-app-broker/app.conf
+run sudo install -Dm755 "$DOTFILES_DIR/Scripts/system/keyd-app-broker" /usr/local/bin/keyd-app-broker
+run sudo install -Dm644 "$DOTFILES_DIR/Configs/systemd/system/keyd-app-broker.service" /etc/systemd/system/keyd-app-broker.service
+run sudo systemctl daemon-reload
+run sudo systemctl enable --now keyd-app-broker.service
 
 step "Brillo de monitor externo (DDC/CI)"
 echo i2c-dev | run sudo tee /etc/modules-load.d/i2c-dev.conf >/dev/null
@@ -183,5 +191,5 @@ else
     printf '  - %s\n' "${FAILED[@]}"
 fi
 [ -d "$BACKUP_DIR" ] && echo "Configs anteriores guardadas en $BACKUP_DIR"
-echo -e "\e[32mReinicia para aplicar todos los cambios (grupos keyd/uucp, keyd, SDDM).\e[0m"
+echo -e "\e[32mReinicia para aplicar todos los cambios (grupo uucp, keyd, SDDM).\e[0m"
 echo "Pendiente a mano: gh auth login (para hacer push a este repo)."
