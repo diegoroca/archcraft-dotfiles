@@ -72,7 +72,8 @@ fi
 
 step "Instalando paquetes de AUR"
 # rofi-lbonn-wayland-git reemplaza a rofi: yay preguntará si quitar el conflicto.
-AUR_PKGS=(google-chrome notion-app-electron spotify fstl sddm-sugar-dark obconf uxplay rofi-lbonn-wayland-git)
+# qt5-virtualkeyboard: teclado en pantalla en SDDM (tema Candy es Qt5; salió de los repos oficiales)
+AUR_PKGS=(google-chrome notion-app-electron spotify fstl sddm-sugar-dark obconf uxplay rofi-lbonn-wayland-git qt5-virtualkeyboard)
 command -v yay >/dev/null && run yay -S --needed "${AUR_PKGS[@]}"
 
 # ---------------------------------------------------------------- Flatpak
@@ -92,6 +93,9 @@ link "$DOTFILES_DIR/Themes/Focaccia" "$HOME/.themes/Focaccia"
 run sudo mkdir -p /usr/share/sddm/themes /etc/sddm.conf.d
 run sudo tar -xzf "$DOTFILES_DIR/Themes/Sddm_Candy.tar.gz" -C /usr/share/sddm/themes
 run sudo install -Dm644 "$DOTFILES_DIR/Configs/sddm/kde_settings.conf" /etc/sddm.conf.d/kde_settings.conf
+run sudo install -Dm644 "$DOTFILES_DIR/Configs/sddm/virtualkeyboard.conf" /etc/sddm.conf.d/virtualkeyboard.conf
+# /etc/sddm.conf (de Archcraft) pisa sddm.conf.d con "InputMethod=" vacío
+[ -f /etc/sddm.conf ] && run sudo sed -i 's/^InputMethod=$/InputMethod=qtvirtualkeyboard/' /etc/sddm.conf
 
 if [ ! -d "$HOME/.local/share/icons/WhiteSur-yellow-dark" ]; then
     tmp=$(mktemp -d)
@@ -155,6 +159,12 @@ run sudo install -Dm755 "$DOTFILES_DIR/Scripts/system/gamepad-battery" /usr/loca
 run sudo install -Dm644 "$DOTFILES_DIR/Configs/systemd/system/gamepad-battery.service" /etc/systemd/system/gamepad-battery.service
 run sudo systemctl daemon-reload
 run sudo systemctl enable --now gamepad-battery.service
+
+step "Mando en la pantalla de login (SDDM)"
+run sudo install -Dm755 "$DOTFILES_DIR/Scripts/system/gamepad-greeter" /usr/local/bin/gamepad-greeter
+run sudo install -Dm644 "$DOTFILES_DIR/Configs/systemd/system/gamepad-greeter.service" /etc/systemd/system/gamepad-greeter.service
+run sudo systemctl daemon-reload
+run sudo systemctl enable --now gamepad-greeter.service
 
 step "Botón Xbox del mando abre Steam"
 run systemctl --user daemon-reload

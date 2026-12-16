@@ -1,0 +1,41 @@
+[Unit]
+Description=Mando como ratón/teclado en la pantalla de login (SDDM)
+Documentation=file:///usr/local/bin/gamepad-greeter
+Before=display-manager.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/gamepad-greeter
+Restart=on-failure
+RestartSec=3
+
+# Solo necesita leer los mandos (/dev/input) y escribir en /dev/uinput.
+# Root sin capabilities, sin red, sin home y con el sistema en solo lectura.
+DevicePolicy=closed
+DeviceAllow=/dev/uinput rw
+DeviceAllow=char-input r
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target
