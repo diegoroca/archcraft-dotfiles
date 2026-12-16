@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Usa el mando como ratón/teclado en la pantalla de login (SDDM).
+
+Solo actúa mientras se está ejecutando sddm-greeter: entonces crea un ratón/teclado
+virtual (uinput) y traduce el mando. Al iniciar sesión lo destruye y suelta el mando,
+así que no interfiere con Steam ni con guide-steam. Nunca bloquea (grab) el mando.
+
+  Stick izquierdo  mover el cursor (RT pulsado = más rápido)
+  A                clic izquierdo (pulsar teclas del teclado en pantalla)
+  B                borrar (Backspace)
+  Start            Enter (entrar)
+  Y                foco en la contraseña + abrir/cerrar teclado en pantalla (F19, tema Candy)
+  Select / View    Tab (cambiar de campo)
+  Cruceta          flechas
+  Stick derecho    rueda (vertical)
+
+Sin dependencias Python: lee /dev/input/event* y escribe en /dev/uinput directamente.
+"""
+import fcntl, glob, os, select, struct, time
+
+# ------------------------------------------------------------------ constantes
+EV_SYN, EV_KEY, EV_REL, EV_ABS = 0x00, 0x01, 0x02, 0x03
+SYN_REPORT = 0
+REL_X, REL_Y, REL_WHEEL = 0x00, 0x01, 0x08
+ABS_X, ABS_Y, ABS_RY, ABS_RZ, ABS_HAT0X, ABS_HAT0Y = 0x00, 0x01, 0x04, 0x05, 0x10, 0x11
+BTN_LEFT = 0x110
+BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_SELECT, BTN_START = 0x130, 0x131, 0x134, 0x13A, 0x13B
+KEY_BACKSPACE, KEY_TAB, KEY_ENTER, KEY_F19 = 14, 15, 28, 189
+KEY_UP, KEY_LEFT, KEY_RIGHT, KEY_DOWN = 103, 105, 106, 108
+
+BUTTONS = {BTN_SOUTH: BTN_LEFT, BTN_EAST: KEY_BACKSPACE,
+           BTN_START: KEY_ENTER, BTN_SELECT: KEY_TAB,
+           BTN_WEST: KEY_F19}               # BTN_WEST = Y en xpad
+HAT = {ABS_HAT0X: (KEY_LEFT, KEY_RIGHT), ABS_HAT0Y: (KEY_UP, KEY_DOWN)}
+OUT_KEYS = set(BUTTONS.values()) | {k for pair in HAT.values() for k in pair}
+
+EVENT = struct.Struct("llHHi")                      # struct input_event (64-bit)
+ABSINFO = struct.Struct("6i")                       # struct input_absinfo
+UINPUT_USER_DEV = struct.Struct("80sHHHHI" + "64i" * 4)
+
+def _ioc(d, t, nr, size): return (d << 30) | (size << 16) | (ord(t) << 8) | nr
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = (_ioc(1, "U", n, 4) for n in (100, 101, 102))
+UI_DEV_CREATE, UI_DEV_DESTROY = _ioc(0, "U", 1, 0), _ioc(0, "U", 2, 0)
+def EVIOCGABS(code): return _ioc(2, "E", 0x40 + code, ABSINFO.size)
+
+HZ = 125                    # frecuencia de movimiento del cursor
+DEADZONE = 0.15             # fracción del recorrido del stick que se ignora
+SPEED, FAST_SPEED = 900, 2200   # px/s con el stick a fondo
+SCROLL_EVERY = 0.12         # s entre "clics" de rueda con el stick derecho a fondo
+GREETER_POLL = 1.0          # s entre comprobaciones de si SDDM está en pantalla
+RESCAN = 2.0                # s entre búsquedas de mandos nuevos
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+# ------------------------------------------------------------------ SDDM
+def greeter_running():
+    for comm in glob.glob("/proc/[0-9]*/comm"):
+        try:
+            with open(comm) as f:
+                if f.read().startswith("sddm-greeter"):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+# ------------------------------------------------------------------ uinput
+class VirtualDevice:
+    def __init__(self):
+        self.fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        for ev in (EV_KEY, EV_REL):
+            fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
+        for key in OUT_KEYS:
+            fcntl.ioctl(self.fd, UI_SET_KEYBIT, key)
+        for rel in (REL_X, REL_Y, REL_WHEEL):
+            fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
+        zeros = [0] * 256
+        os.write(self.fd, UINPUT_USER_DEV.pack(b"gamepad-greeter", 0x06, 0x1, 0x1, 1, 0, *zeros))
+        fcntl.ioctl(self.fd, UI_DEV_CREATE)
+        log("dispositivo virtual creado")
+
+    def emit(self, events):
+        data = b"".join(EVENT.pack(0, 0, t, c, v) for t, c, v in events)
+        os.write(self.fd, data + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0))
+
+    def close(self):
+        try:
+            fcntl.ioctl(self.fd, UI_DEV_DESTROY)
+        finally:
+            os.close(self.fd)
+        log("dispositivo virtual destruido")
+
+
+# ------------------------------------------------------------------ mandos
+def has_bit(ev, kind, bit):
+    try:
+        with open(f"/sys/class/input/{ev}/device/capabilities/{kind}") as f:
+            words = f.read().split()
+    except OSError:
+        return False
+    return int("".join(w.zfill(16) for w in words), 16) >> bit & 1
+
+
+class Pad:
+    def __init__(self, path):
+        self.path = path
+        self.fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        self.ranges, self.axes = {}, {}
+        for code in (ABS_X, ABS_Y, ABS_RY, ABS_RZ):
+            try:
+                _, lo, hi, *_ = ABSINFO.unpack(fcntl.ioctl(self.fd, EVIOCGABS(code), bytes(ABSINFO.size)))
+                self.ranges[code] = (lo, hi)
+            except OSError:
+                pass
+        self.axes = {code: 0.0 for code in self.ranges}
+
+    def norm(self, code, value):
+        """Eje a [-1, 1] (sticks) o [0, 1] (gatillos, mínimo 0), con zona muerta."""
+        lo, hi = self.ranges.get(code, (-32768, 32767))
+        if lo >= 0:                                   # gatillo
+            return (value - lo) / max(hi - lo, 1)
+        x = (2 * (value - lo) / max(hi - lo, 1)) - 1
+        if abs(x) < DEADZONE:
+            return 0.0
+        return (abs(x) - DEADZONE) / (1 - DEADZONE) * (1 if x > 0 else -1)
+
+    def close(self):
+        os.close(self.fd)
+
+
+def scan_pads(pads):
+    known = {p.path for p in pads.values()}
+    for path in glob.glob("/dev/input/event*"):
+        ev = os.path.basename(path)
+        if path in known or not has_bit(ev, "key", BTN_SOUTH) or not has_bit(ev, "abs", ABS_X):
+            continue
+        try:
+            pad = Pad(path)
+        except OSError as e:
+            log(f"no se pudo abrir {path}: {e}")
+            continue
+        pads[pad.fd] = pad
+        log(f"mando: {path}")
+
+
+# ------------------------------------------------------------------ bucle
+def run_greeter_session():
+    """Traduce el mando mientras SDDM está en pantalla."""
+    out = VirtualDevice()
+    pads, frac = {}, [0.0, 0.0]
+    scroll_acc, last = 0.0, time.monotonic()
+    next_scan = next_greeter_check = 0.0
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= next_greeter_check:
+                if not greeter_running():
+                    return
+                next_greeter_check = now + GREETER_POLL
+            if now >= next_scan:
+                scan_pads(pads)
+                next_scan = now + RESCAN
+
+            moving = any(p.axes.get(a) for p in pads.values() for a in (ABS_X, ABS_Y, ABS_RY))
+            timeout = 1 / HZ if moving else 0.5
+            ready, _, _ = select.select(list(pads), [], [], timeout)
+
+            events = []
+            for fd in ready:
+                pad = pads[fd]
+                try:
+                    data = os.read(fd, EVENT.size * 64)
+                except BlockingIOError:
+                    continue
+                except OSError:                       # mando desconectado
+                    log(f"mando desconectado: {pad.path}")
+                    pad.close()
+                    del pads[fd]
+                    continue
+                for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                    _, _, typ, code, value = EVENT.unpack_from(data, off)
+                    if typ == EV_KEY and code in BUTTONS and value in (0, 1):
+                        events.append((EV_KEY, BUTTONS[code], value))
+                    elif typ == EV_ABS and code in HAT:
+                        neg, pos = HAT[code]
+                        events += [(EV_KEY, neg, int(value < 0)), (EV_KEY, pos, int(value > 0))]
+                    elif typ == EV_ABS and code in pad.axes:
+                        pad.axes[code] = pad.norm(code, value)
+
+            # Movimiento del cursor y rueda, proporcional al tiempo de cada ciclo
+            now = time.monotonic()
+            dt, last = min(now - last, 0.05), now
+            for pad in pads.values():
+                speed = FAST_SPEED if pad.axes.get(ABS_RZ, 0) > 0.5 else SPEED
+                for i, axis in enumerate((ABS_X, ABS_Y)):
+                    v = pad.axes.get(axis, 0.0)
+                    frac[i] += v * abs(v) * speed * dt   # curva cuadrática: más precisión
+                ry = pad.axes.get(ABS_RY, 0.0)
+                if ry:
+                    scroll_acc += abs(ry) * dt / SCROLL_EVERY
+                    if scroll_acc >= 1:
+                        scroll_acc -= 1
+                        events.append((EV_REL, REL_WHEEL, -1 if ry > 0 else 1))
+                else:
+                    scroll_acc = 0.0
+            dx, dy = int(frac[0]), int(frac[1])
+            frac[0] -= dx
+            frac[1] -= dy
+            if dx:
+                events.append((EV_REL, REL_X, dx))
+            if dy:
+                events.append((EV_REL, REL_Y, dy))
+
+            if events:
+                out.emit(events)
+    finally:
+        for pad in pads.values():
+            pad.close()
+        out.close()
+
+
+def main():
+    while True:
+        if greeter_running():
+            log("SDDM en pantalla: mando activo")
+            try:
+                run_greeter_session()
+            except OSError as e:
+                log(f"error: {e}")
+                time.sleep(GREETER_POLL)
+            log("SDDM cerrado: mando liberado")
+        time.sleep(GREETER_POLL)
+
+
+if __name__ == "__main__":
+    main()

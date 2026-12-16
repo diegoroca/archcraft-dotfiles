@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Brillo del monitor externo vía DDC/CI (ddcutil). Pensado para 1 solo monitor.
+#   ddc-brightness get        -> imprime el % (usa caché; rápido)
+#   ddc-brightness refresh    -> lee el valor real del monitor y actualiza caché
+#   ddc-brightness up|down [N]-> sube/baja N% (por defecto 5)
+#   ddc-brightness set N      -> fija N%
+#   ddc-brightness watch      -> salida continua para polybar (custom/script tail)
+CACHE="${XDG_RUNTIME_DIR:-/tmp}/ddc-brightness"
+LOCK="$CACHE.lock"
+STEP="${2:-5}"
+DDC=(ddcutil --noverify --sleep-multiplier 0.5 --display 1)
+
+MAXF="$CACHE.max"
+
+# Lee el valor real y lo convierte a % según el máximo del monitor (no todos usan 0-100)
+read_real() {
+	local out cur max
+	out=$("${DDC[@]}" getvcp 10 --brief 2>/dev/null) || return
+	read -r _ _ _ cur max <<<"$out"
+	[[ $cur =~ ^[0-9]+$ && $max =~ ^[0-9]+$ && $max -gt 0 ]] || return
+	echo "$max" > "$MAXF"
+	echo $(( (cur * 100 + max / 2) / max ))
+}
+
+refresh() {
+	local v; v=$(read_real)
+	if [[ $v =~ ^[0-9]+$ ]]; then echo "$v" > "$CACHE"; else echo "NA" > "$CACHE"; fi
+}
+
+get() {
+	[[ -s $CACHE ]] || refresh
+	cat "$CACHE"
+}
+
+notify() {
+	command -v dunstify >/dev/null || return
+	local pct=$1 cells=20 filled icon lvl bar
+	filled=$(( (pct * cells + 50) / 100 ))
+	# Icono de Archcraft según nivel (20/40/60/80/100)
+	lvl=$(( (pct + 19) / 20 * 20 )); (( lvl < 20 )) && lvl=20
+	icon="/usr/share/archcraft/icons/dunst/brightness-$lvl.png"
+	bar="<span foreground='#47B3FE'>$(printf '━%.0s' $(seq 1 $filled))</span>"
+	(( filled < cells )) && bar+="<span foreground='#3a3a3a'>$(printf '━%.0s' $(seq 1 $((cells - filled))))</span>"
+	dunstify -u low -h string:x-dunst-stack-tag:obbacklight -i "$icon" \
+		"Brillo" "$bar  <span font_size='7pt'> </span><b>$(printf '%3d%%' "$pct")</b>"
+}
+
+apply() {
+	local target=$1
+	(( target < 0 )) && target=0
+	(( target > 100 )) && target=100
+	echo "$target" > "$CACHE"
+	notify "$target"
+	# Aplica en segundo plano y fusiona pulsaciones rápidas (solo la última gana)
+	(
+		flock -n 9 || exit 0
+		while :; do
+			want=$(cat "$CACHE")
+			max=$(cat "$MAXF" 2>/dev/null); [[ $max =~ ^[0-9]+$ && $max -gt 0 ]] || max=100
+			"${DDC[@]}" setvcp 10 $(( (want * max + 50) / 100 )) >/dev/null 2>&1
+			[[ $(cat "$CACHE") == "$want" ]] && break
+		done
+	) 9>"$LOCK" &
+}
+
+case "$1" in
+	get) get ;;
+	refresh) refresh; cat "$CACHE" ;;
+	up|down)
+		cur=$(get); [[ $cur =~ ^[0-9]+$ ]] || exit 1
+		[[ $1 == up ]] && apply $((cur + STEP)) || apply $((cur - STEP)) ;;
+	set) apply "$2" ;;
+	watch)
+		refresh
+		last=""
+		while :; do
+			v=$(cat "$CACHE" 2>/dev/null)
+			if [[ $v != "$last" ]]; then
+				[[ $v == NA ]] && echo "NA" || echo "$v%"
+				last=$v
+			fi
+			sleep 0.3
+		done ;;
+	*) echo "uso: $0 get|refresh|up [N]|down [N]|set N|watch" >&2; exit 2 ;;
+esac

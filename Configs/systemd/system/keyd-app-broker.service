@@ -1,0 +1,46 @@
+[Unit]
+Description=Atajos de keyd por aplicación (intermediario sin privilegios)
+Documentation=file:///usr/local/bin/keyd-app-broker
+After=keyd.service
+Wants=keyd.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/keyd-app-broker
+Restart=on-failure
+RestartSec=3
+RuntimeDirectory=keyd-app-broker
+RuntimeDirectoryMode=0755
+
+# Usuario temporal sin privilegios; solo el grupo keyd para hablar con keyd.
+DynamicUser=yes
+SupplementaryGroups=keyd
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

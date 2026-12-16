@@ -19,6 +19,12 @@ fi
 ## Enable power management
 xfce4-power-manager &
 
+## Pantalla en negro tras 1 min de inactividad
+(sleep 5; xset s 60 60) &
+## ...excepto mientras se reproduce video/audio (YouTube, mpv, etc.)
+pkill -f '^bash .*/no-blank-while-playing\.sh'
+~/.local/bin/no-blank-while-playing.sh &
+
 ## Start Compositing Manager
 exec picom &
 
@@ -32,7 +38,7 @@ exec dunst &
 exec mpd &
 
 ## Launch Plank
-exec plank &
+#exec plank &
 
 ## Thunar Daemon
 exec thunar --daemon &
@@ -40,6 +46,15 @@ exec thunar --daemon &
 ## Enable Super Keys For Menu
 ksuperkey -e 'Super_L=Alt_L|F1' &
 ksuperkey -e 'Super_R=Alt_L|F1' &
+
+## keyd: atajos macOS por aplicación (Cmd+C/V en terminales, etc.)
+## Reglas: /etc/keyd-app-broker/app.conf (las aplica el servicio keyd-app-broker)
+## Log: ~/.cache/keyd-app-focus.log
+## (keyd-application-mapper no sirve aquí: confunde polybar con la ventana activa)
+if command -v keyd >/dev/null; then
+	pkill -f '^python3 .*/keyd-app-focus.py'
+	python3 ~/.local/bin/keyd-app-focus.py > ~/.cache/keyd-app-focus.log 2>&1 &
+fi
 
 ## These applets are specifically for tint2 panel.
 ## If you're using tint2 as panel, Uncomment these applets.

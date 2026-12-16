@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Intermediario entre la sesión gráfica y keyd para los atajos por aplicación.
+
+Por qué existe: para usar `keyd bind` hay que poder escribir en /run/keyd.socket
+(grupo keyd), y eso equivale a ser root: un bind puede asignar `command(...)`
+a una tecla y keyd lo ejecuta como root. Así que el usuario NO está en el grupo
+keyd; este servicio sí, y solo acepta una cosa: "la ventana activa es <clase>
+<título>". Con eso elige las reglas de /etc/keyd-app-broker/app.conf (de root,
+nadie más puede editarlo) y las aplica. Lo peor que puede hacer un programa del
+usuario es activar las reglas de terminal en otra ventana.
+
+Protocolo (socket /run/keyd-app-broker/socket), una línea por conexión:
+    <clase>\t<título>\n      ->  "ok <n reglas>\n"  o  "error <motivo>\n"
+
+Formato de app.conf (igual que keyd-application-mapper):
+    [clase]  o  [clase|título]     (comodines estilo shell)
+    capa.tecla = acción
+"""
+import os, re, socket, subprocess, sys
+from fnmatch import fnmatch
+
+CONFIG = "/etc/keyd-app-broker/app.conf"
+SOCK = "/run/keyd-app-broker/socket"
+KEYD = "/usr/bin/keyd"
+MAX_LINE = 1024
+
+# capa.tecla = acción, donde la acción es una tecla, un acorde (C-S-c) o noop.
+# Nada de command(), macros ni ninguna otra expresión de keyd.
+SAFE_BIND = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+ = (noop|([CSAMG]-)*[a-z0-9_]+)$")
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def norm(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def parse_config():
+    rules, binds = [], None
+    with open(CONFIG) as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                cls, _, title = line[1:-1].partition("|")
+                binds = []
+                rules.append((cls, title or "*", binds))
+            elif binds is not None:
+                b = re.sub(r"\s*=\s*", " = ", line, count=1)
+                if SAFE_BIND.match(b):
+                    binds.append(b)
+                else:
+                    log(f"{CONFIG}:{n}: regla rechazada: {line!r}")
+    return rules
+
+
+class Broker:
+    def __init__(self):
+        self.mtime, self.rules, self.applied = None, [], None
+
+    def reload_if_changed(self):
+        try:
+            m = os.stat(CONFIG).st_mtime
+        except OSError:
+            m = None
+        if m != self.mtime:
+            try:
+                self.rules = parse_config()
+            except OSError as e:
+                log(f"sin config: {e}")
+                self.rules = []
+            self.mtime, self.applied = m, None
+            log(f"config cargada: {len(self.rules)} reglas")
+
+    def handle(self, line):
+        cls, _, title = line.partition("\t")
+        cls, title = norm(cls) or "root", norm(title)
+        self.reload_if_changed()
+        binds = [b for c, t, bs in self.rules
+                 if fnmatch(cls, c) and fnmatch(title, t) for b in bs]
+        if binds != self.applied:
+            r = subprocess.run([KEYD, "bind", "reset", *binds],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode != 0:
+                self.applied = None
+                err = (r.stderr or r.stdout).strip()
+                log(f"keyd bind falló ({cls}): {err}")
+                return "error keyd bind falló"
+            self.applied = binds
+            log(f"activa: {cls} -> {len(binds)} reglas")
+        return f"ok {len(binds)}"
+
+
+def main():
+    try:
+        os.unlink(SOCK)
+    except FileNotFoundError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(SOCK)
+    os.chmod(SOCK, 0o666)        # inocuo: solo permite elegir entre reglas fijas
+    srv.listen(8)
+    broker = Broker()
+    broker.reload_if_changed()
+    while True:
+        con, _ = srv.accept()
+        with con:
+            try:
+                con.settimeout(2)
+                data = b""
+                while b"\n" not in data and len(data) <= MAX_LINE:
+                    chunk = con.recv(256)
+                    if not chunk:
+                        break
+                    data += chunk
+                if b"\n" not in data:
+                    con.sendall(b"error linea invalida\n")
+                    continue
+                line = data.split(b"\n", 1)[0].decode("utf-8", "replace")
+                con.sendall((broker.handle(line) + "\n").encode())
+            except (OSError, subprocess.TimeoutExpired) as e:
+                log(f"cliente: {e!r}")
+
+
+if __name__ == "__main__":
+    main()
